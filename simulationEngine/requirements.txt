@@ -1,5 +1,7 @@
-mesa>=3.0,<4.0
+﻿mesa>=3.0,<4.0
 osmnx>=2.0,<3.0
 networkx>=3.0,<4.0
 matplotlib>=3.8,<4.0
 solara>=1.50,<2.0
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0

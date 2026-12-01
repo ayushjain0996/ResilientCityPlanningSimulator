@@ -124,6 +124,16 @@ maps/
 
 Subsequent runs use the locally stored GraphML file instead of downloading the map again.
 
+### When the Overpass servers do not answer
+
+`map_test.py` depends on an Overpass server, and the public ones are often slow, refuse requests or time out. `tools/download_map_osm_api.py` gets the same kind of map from the main OpenStreetMap API instead. That API only serves small areas, so the tool fetches the area in 1 km tiles, keeps the roads a car can use, joins them and saves a GraphML file that the engine loads in the same way.
+
+```bash
+python tools/download_map_osm_api.py
+```
+
+By default it saves central New Delhi (Connaught Place to India Gate, about 3 km by 3 km, roughly 950 junctions) as `maps/new_delhi_drive.graphml`, and it takes about a minute. Choose another area or file with `--bbox WEST SOUTH EAST NORTH --out maps/other.graphml`. The tool only keeps the part of the network where a vehicle can always keep driving, so a vehicle never gets stuck at a dead end. Its tests (`tests/test_download_map_osm_api.py`) need no network.
+
 ## Running the Simulation
 
 First generate the map if it is not already present:
@@ -155,6 +165,50 @@ The interface provides controls for:
 - Controlling the rendering interval.
 
 The visualisation displays the OpenStreetMap road network together with the simulated vehicles.
+
+## Running the HTTP API
+
+The Spring Boot backend uses the engine through a small HTTP API (`api/server.py`, FastAPI). The Solara UI above is only a test view; the React frontend shows the results instead, through the backend.
+
+```text
+React UI  ->  Spring Boot backend  ->  this API  ->  Mesa model
+         JSON               JSON
+```
+
+From the `simulationEngine` directory, with the map generated (see above):
+
+```bash
+pip install -r requirements.txt
+uvicorn api.server:app --port 8000
+```
+
+| Method and path | What it does |
+|---|---|
+| `GET /health` | `{"status":"UP"}` |
+| `GET /map` | The roads of the map as lines, so that the UI can draw the city. Each road appears once (a two-way street is one line), and a road that bends keeps its bends. Coordinates are rounded to about a metre |
+| `POST /simulate` | Runs the city model and returns where every vehicle was after each step |
+
+`POST /simulate` takes JSON (`camelCase`). The limits match the backend's:
+
+```json
+{"seed": 15, "steps": 20, "vehicleCount": 10}
+```
+
+`seed` is 0 to 9007199254740991, `steps` is 1 to 200 and `vehicleCount` is 1 to 100. The answer repeats the three values and adds one track per vehicle. Each track has `steps + 1` positions: the start, then one after every step.
+
+```json
+{
+  "seed": 15, "steps": 20, "vehicleCount": 10,
+  "vehicles": [
+    {"vehicleId": 1, "positions": [{"latitude": 28.6259, "longitude": 77.2073}, {"latitude": 28.6249, "longitude": 77.2071}]}
+  ]
+}
+```
+
+- **Repeatable.** The same seed gives exactly the same answer. The model draws its randomness from Python's global `random` module, so the API seeds that module and runs one simulation at a time.
+- **Errors** are Problem Details (RFC 9457): `422` for a value out of range, `503` if the map file has not been generated.
+- **Which map.** The API loads `maps/new_delhi_drive.graphml`. Set the environment variable `ENGINE_MAP_FILE` to use another file (a name under `maps/`, or a full path). The map is read once and kept in memory.
+- **Tests:** `pip install -r requirements-dev.txt`, then `pytest`. They use a tiny generated road grid, so they need no download.
 
 ## Code Organisation
 
