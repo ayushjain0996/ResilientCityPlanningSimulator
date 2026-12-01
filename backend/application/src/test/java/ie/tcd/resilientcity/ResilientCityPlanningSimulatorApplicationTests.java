@@ -37,11 +37,6 @@ class ResilientCityPlanningSimulatorApplicationTests {
     }
 
     @Test
-    void runsTheRecordsCheckOnStartup() {
-        assertThat(districtRecordsPort.loadDistrict(new DistrictId("startup-check"))).isPresent();
-    }
-
-    @Test
     void savesADistrictToPostgisAndReadsItBack() {
         District district = new District(new DistrictId("T01"), "Trinity", new Coordinates(-6.2546, 53.3438));
 

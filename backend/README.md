@@ -44,7 +44,8 @@ Records are stored in PostgreSQL with the PostGIS extension, which adds map type
 
 1. **On startup, Spring creates the tables and loads the starting data.** It runs `schema.sql` (enables PostGIS and creates the `district` table, whose `centre` column is a PostGIS point) and then `data.sql` (three Dublin districts, `D01` to `D03`). Both scripts are safe to run on every start: they use `IF NOT EXISTS` and `ON CONFLICT DO NOTHING`.
 2. **Hibernate checks the tables match the entities** (`spring.jpa.hibernate.ddl-auto=validate`). It never creates or changes tables itself; the SQL scripts own the schema.
-3. **A temporary startup check writes and reads.** `RecordsCheckConfig` saves a `startup-check` district through `DistrictRecordsPort`, reads it back, and logs every district. Saving replaces the same row, so restarts don't add rows. Remove it once a real use case uses Records.
+
+Nothing in the running backend saves or loads districts yet. The application tests (`ResilientCityPlanningSimulatorApplicationTests`) prove the save and load path against a real PostGIS database.
 
 Where the code lives:
 
@@ -54,7 +55,6 @@ Where the code lives:
 | "Save and load districts" | `port.out`: `DistrictRecordsPort`, implemented by `adapter.outbound.persistence.DistrictPersistenceAdapter` |
 | The `district` table | `adapter.outbound.persistence`: `DistrictEntity`, `DistrictJpaRepository` |
 | Table definitions and starting data | `adapter/src/main/resources/ie/tcd/resilientcity/adapter/outbound/persistence/` (`schema.sql`, `data.sql`) |
-| The temporary startup check | `config.RecordsCheckConfig` |
 | Database address and SQL script locations | `application.properties` (`spring.datasource.*`, `spring.sql.init.*`) |
 | Database failures | Rethrown as `domain.exception.RecordsAccessException` |
 
@@ -94,12 +94,7 @@ You need JDK 25, Maven and Docker Desktop (running).
    mvn install -DskipTests
    mvn spring-boot:run -pl application
    ```
-5. **Look at the backend log.** You should see:
-   ```
-   Records check: saved District[districtId=DistrictId[value=startup-check], ...], read back Optional[District[...]]
-   Records check: 4 districts in Records: [District[districtId=DistrictId[value=D01], name=City Centre, ...], ...]
-   ```
-6. **Look at the table.** The centres are stored as PostGIS points with SRID 4326 (WGS 84):
+5. **Look at the table.** You should see the three starting districts, `D01` to `D03`. The centres are stored as PostGIS points with SRID 4326 (WGS 84):
    ```bash
    # macOS / Linux (bash or zsh)
    docker exec postgis-demo psql -U "$SPRING_DATASOURCE_USERNAME" -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
@@ -108,7 +103,7 @@ You need JDK 25, Maven and Docker Desktop (running).
    # Windows (PowerShell)
    docker exec postgis-demo psql -U $env:SPRING_DATASOURCE_USERNAME -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
    ```
-7. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
+6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
    ```bash
    docker rm -f postgis-demo
    ```
@@ -343,7 +338,7 @@ Package: `ie.tcd.resilientcity.adapter`
 
 Package: `ie.tcd.resilientcity.config`
 
-`@Configuration` classes that register the plain-Java services as Spring beans. Each service's dependencies are declared as output-port interfaces, and Spring injects the matching adapter at runtime. This is also where cross-cutting setup goes, such as the security and role rules for the Authenticator, CORS and JSON settings. `RabbitConfig` declares the durable `runs` queue and the JSON message converter. `RecordsCheckConfig` is a temporary startup check that writes and reads a district in Records.
+`@Configuration` classes that register the plain-Java services as Spring beans. Each service's dependencies are declared as output-port interfaces, and Spring injects the matching adapter at runtime. This is also where cross-cutting setup goes, such as the security and role rules for the Authenticator, CORS and JSON settings. `RabbitConfig` declares the durable `runs` queue and the JSON message converter.
 
 ### `application`: entry point
 

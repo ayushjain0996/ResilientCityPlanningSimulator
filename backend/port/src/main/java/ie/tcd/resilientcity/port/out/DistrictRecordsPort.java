@@ -8,7 +8,7 @@ import java.util.Optional;
 
 /**
  * Saves and loads districts in Records (PostgreSQL + PostGIS). No use case uses it yet: for now only the
- * temporary startup check calls it, to prove that the database, its tables and the map columns work.
+ * application tests call it, to prove that the database, its tables and the map columns work.
  */
 public interface DistrictRecordsPort {
 
