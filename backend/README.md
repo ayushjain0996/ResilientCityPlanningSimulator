@@ -68,35 +68,59 @@ You need JDK 25, Maven and Docker Desktop (running).
    ```bash
    mvn test
    ```
-2. **Start PostGIS** in Docker. The user, password and database name match the local defaults in `application.properties`. If the name is already in use, run `docker start postgis-demo` instead.
+2. **Set the database user and password.** `application.properties` reads them from the `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` environment variables, so no credentials are committed. Copy `.env.example` to `.env`, choose a password, and load it into your terminal. Do this in every new terminal you use for the steps below.
    ```bash
-   docker run -d --name postgis-demo -e POSTGRES_DB=resilientcity -e POSTGRES_USER=resilientcity -e POSTGRES_PASSWORD=resilientcity -p 5432:5432 postgis/postgis:17-3.5
+   # macOS / Linux (bash or zsh)
+   cp .env.example .env
+   set -a; source .env; set +a
    ```
-3. **Build the modules, then start the backend.** RabbitMQ is optional here; without it the log shows connection errors for the run queue, but Records still works.
+   ```powershell
+   # Windows (PowerShell)
+   Copy-Item .env.example .env
+   Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
+   ```
+   If you run the backend from your IDE instead, set the same two variables in its run configuration.
+3. **Start PostGIS** in Docker, using the user and password you just loaded. If the name is already in use, run `docker start postgis-demo` instead.
+   ```bash
+   # macOS / Linux (bash or zsh)
+   docker run -d --name postgis-demo -e POSTGRES_DB=resilientcity -e POSTGRES_USER="$SPRING_DATASOURCE_USERNAME" -e POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" -p 5432:5432 postgis/postgis:17-3.5
+   ```
+   ```powershell
+   # Windows (PowerShell)
+   docker run -d --name postgis-demo -e POSTGRES_DB=resilientcity -e POSTGRES_USER=$env:SPRING_DATASOURCE_USERNAME -e POSTGRES_PASSWORD=$env:SPRING_DATASOURCE_PASSWORD -p 5432:5432 postgis/postgis:17-3.5
+   ```
+4. **Build the modules, then start the backend** in the same terminal. RabbitMQ is optional here; without it the log shows connection errors for the run queue, but Records still works.
    ```bash
    mvn install -DskipTests
    mvn spring-boot:run -pl application
    ```
-4. **Look at the backend log.** You should see:
+5. **Look at the backend log.** You should see:
    ```
    Records check: saved District[districtId=DistrictId[value=startup-check], ...], read back Optional[District[...]]
    Records check: 4 districts in Records: [District[districtId=DistrictId[value=D01], name=City Centre, ...], ...]
    ```
-5. **Look at the table.** The centres are stored as PostGIS points with SRID 4326 (WGS 84):
+6. **Look at the table.** The centres are stored as PostGIS points with SRID 4326 (WGS 84):
    ```bash
-   docker exec postgis-demo psql -U resilientcity -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
+   # macOS / Linux (bash or zsh)
+   docker exec postgis-demo psql -U "$SPRING_DATASOURCE_USERNAME" -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
    ```
-6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
+   ```powershell
+   # Windows (PowerShell)
+   docker exec postgis-demo psql -U $env:SPRING_DATASOURCE_USERNAME -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
+   ```
+7. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
    ```bash
    docker rm -f postgis-demo
    ```
 
-The user name and password in `application.properties` are for a local database only. Elsewhere, set the `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` environment variables, which override them.
+`application.properties` holds no credentials: the backend won't start unless `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` are set. The database address defaults to the local PostGIS container; elsewhere, set `SPRING_DATASOURCE_URL` to override it. Only `.env.example` is committed; never commit a `.env` file.
 
 If it doesn't work:
 
 | Problem | Likely cause |
 |---|---|
+| `Could not resolve placeholder 'SPRING_DATASOURCE_PASSWORD'` (or `..._USERNAME`) | The variables aren't set in this terminal. Repeat step 2. |
+| `password authentication failed` | The container was created with a different password. Remove it (`docker rm -f postgis-demo`) and repeat step 3. |
 | `Connection to localhost:5432 refused` | PostGIS isn't running yet, or is still starting. Wait a few seconds. |
 | `Port is already allocated` | Another database is using port 5432. Stop it, or map PostGIS to another port (`-p 5433:5432`) and set `SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5433/resilientcity`. |
 | `Schema validation: missing table [district]` | The SQL scripts didn't run. Check `spring.sql.init.mode=always` is set. |
