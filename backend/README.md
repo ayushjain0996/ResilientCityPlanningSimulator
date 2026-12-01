@@ -39,6 +39,7 @@ mvn package                               # runnable jar: application/target/app
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | To run the app (the tests set their own) | The Firebase project that issues the ID tokens. The backend accepts only tokens whose issuer is `https://securetoken.google.com/<id>` and whose audience is `<id>` |
 | `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins allowed to call `/api`. Defaults to `http://localhost:5173`. Not needed when the UI and the API share one origin (Vite proxy, Firebase Hosting) |
+| `ENGINE_BASE_URL` | No | Where the Python Simulation Engine listens. Defaults to `http://localhost:8000` |
 
 For example, in PowerShell: `$env:FIREBASE_PROJECT_ID = "resilient-city-planning"`, then `java -jar application/target/application-0.0.1-SNAPSHOT.jar`.
 
@@ -49,6 +50,27 @@ Every request must carry `Authorization: Bearer <Firebase ID token>`, except `GE
 The user's role comes from the custom claim `role` (`PLANNER`, `EMERGENCY_SERVICES_MANAGER` or `AUDITOR`), which is set only on a trusted machine with the Firebase Admin SDK. It becomes the authority `ROLE_<role>`, so a method can use `@PreAuthorize("hasRole('PLANNER')")`. `GET /api/me` returns the caller's `uid`, `email` and `role` from the token.
 
 The rules live in `SecurityConfig` (module `config`), and `MeController` is in `adapter.inbound.web`. The `uid` from the token is what later features should record as "who" for the audit log.
+
+## Simulation Engine link
+
+The backend is the only caller of the Python Simulation Engine (see [simulationEngine/README.md](../simulationEngine/README.md)). The UI asks the backend, the backend asks the engine over HTTP with JSON, and the result travels back the same way.
+
+```
+React UI --POST /api/simulations--> backend --POST /simulate--> Simulation Engine
+         <------- JSON result ------         <---- JSON result ---
+```
+
+| Part | Where |
+|---|---|
+| Input, result and map records (`SimulationInput`, `SimulationResult`, `VehicleTrack`, `Position`, `RoadNetwork`, `Road`) | `domain.simulation` |
+| `RunSimulationUseCase`, `GetRoadNetworkUseCase` (what the backend offers) and `RunSimulationPort`, `LoadRoadNetworkPort` (what it needs from the engine) | `port.in`, `port.out` |
+| `SimulationOrchestrator`, the smallest version of the Simulation Orchestrator, and `RoadNetworkProvider` | `service.orchestration` |
+| `SimulationEngineClient` (HTTP client, 5 s connect and 120 s read timeout) | `adapter.outbound.simulation` |
+| `SimulationController` (`POST /api/simulations`), `RoadNetworkController` (`GET /api/road-network`) and `SimulationExceptionHandler` | `adapter.inbound.web` |
+
+`GET /api/road-network` returns the roads of the city as lines (`{"roads":[{"positions":[{"latitude":..,"longitude":..}, ...]}, ...]}`), so that the UI can draw the map. Any signed-in user with a role may call it.
+
+`POST /api/simulations` takes `{"seed": 15, "steps": 20, "vehicleCount": 10}` and returns the engine's tracks. Only a **PLANNER** may call it (`403` otherwise). A value out of range is `400`, and an engine that cannot be reached or answers badly is `502`, both as Problem Details. The call waits for the result, which suits this small simulation; the asynchronous run API (`202` with a run ID, then polling) replaces it.
 
 ## Run queue (RabbitMQ)
 
