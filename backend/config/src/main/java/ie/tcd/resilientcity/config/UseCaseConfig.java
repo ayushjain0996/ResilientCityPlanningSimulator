@@ -8,14 +8,13 @@ import ie.tcd.resilientcity.port.out.LoadRoadNetworkPort;
 import ie.tcd.resilientcity.port.out.RunSimulationPort;
 import ie.tcd.resilientcity.service.health.HealthChecker;
 import ie.tcd.resilientcity.service.orchestration.RoadNetworkProvider;
+import ie.tcd.resilientcity.service.orchestration.RunExecutor;
 import ie.tcd.resilientcity.service.orchestration.SimulationOrchestrator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
 public class UseCaseConfig {
-
-    private static final System.Logger LOGGER = System.getLogger(UseCaseConfig.class.getName());
 
     @Bean
     public HealthCheckUseCase healthCheckUseCase() {
@@ -32,12 +31,8 @@ public class UseCaseConfig {
         return new RoadNetworkProvider(loadRoadNetworkPort);
     }
 
-    /**
-     * TEMPORARY stand-in so the run queue can be checked end to end. Replace it with the real
-     * implementation once the simulator is connected.
-     */
     @Bean
-    public ExecuteRunUseCase executeRunUseCase() {
-        return run -> LOGGER.log(System.Logger.Level.INFO, "Executing {0}", run);
+    public ExecuteRunUseCase executeRunUseCase(RunSimulationUseCase runSimulationUseCase) {
+        return new RunExecutor(runSimulationUseCase);
     }
 }

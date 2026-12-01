@@ -180,7 +180,7 @@ Where the code lives:
 |---|---|
 | The run (run ID, scenario ID, seed) | `domain`: `QueuedRun`, `RunId`, `ScenarioId`, `Seed` |
 | "Put a run on the queue" | `port.out`: `RunQueuePort`, implemented by `adapter.outbound.messaging.RabbitRunQueueAdapter` |
-| "Execute this run" | `port.in`: `ExecuteRunUseCase` (for now a temporary stand-in in `config.UseCaseConfig` that only logs) |
+| "Execute this run" | `port.in`: `ExecuteRunUseCase`, implemented by `service.orchestration.RunExecutor`. It runs the queued run's seed in the Simulation Engine through the same `SimulationOrchestrator` as `POST /api/simulations` (60 steps and 30 vehicles for now, because a queued run carries only its seed) and logs the outcome. Saving the result in Records comes later |
 | Taking jobs off the queue | `adapter.inbound.worker.RunWorker` |
 | The `runs` queue and the JSON translator | `config.RabbitConfig` |
 | Queue name and RabbitMQ address | `application.properties` (`resilientcity.queue.runs`, `spring.rabbitmq.*`) |
@@ -212,6 +212,11 @@ You need JDK 25, Maven, Git and Docker Desktop (running).
    ```
    Executing QueuedRun[runId=RunId[value=77], scenarioId=ScenarioId[value=5], seed=Seed[value=99]]
    ```
+   If the Simulation Engine is running (see [simulationEngine/README.md](../simulationEngine/README.md)), a second line follows when the simulation is done:
+   ```
+   Run 77 finished: 30 vehicles over 60 steps
+   ```
+   If the engine is not running, the log shows `Run 77 could not be simulated` with the reason, and the job is finished: it is not put back on the queue.
 6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
    ```bash
    docker rm -f rabbit-demo
