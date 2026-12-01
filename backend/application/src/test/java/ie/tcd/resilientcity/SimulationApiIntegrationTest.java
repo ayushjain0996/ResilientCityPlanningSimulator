@@ -27,6 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -38,6 +39,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 /** The whole web, security and service stack with only the Simulation Engine replaced by a mock. */
 @SpringBootTest(properties = "FIREBASE_PROJECT_ID=test-project")
+@Import(PostgisTestcontainersConfig.class)
 class SimulationApiIntegrationTest {
 
     private static final String BODY = "{\"seed\":15,\"steps\":1,\"vehicleCount\":1}";

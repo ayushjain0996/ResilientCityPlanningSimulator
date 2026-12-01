@@ -17,7 +17,8 @@ In the overall system:
 | Language | Java 25 |
 | Build | Maven, multi-module |
 | Framework | Spring Boot 4.0 (the parent POM manages the versions of all Spring and test libraries and plugins) |
-| Tests | JUnit 5, AssertJ, Mockito |
+| Records | PostgreSQL + PostGIS, through Spring Data JPA and Hibernate Spatial (JTS geometries) |
+| Tests | JUnit 5, AssertJ, Mockito, Testcontainers (a real PostGIS database for the application tests) |
 
 Libraries are added when the feature that needs them is implemented, not in advance.
 
@@ -28,10 +29,12 @@ The coding standards for this project, which both developers and AI agents follo
 Run these commands from the `backend/` folder:
 
 ```bash
-mvn test                                  # build all modules and run the tests
+mvn test                                  # build all modules and run the tests (Docker must be running)
 mvn spring-boot:run -pl application -am   # start the backend on http://localhost:8080
 mvn package                               # runnable jar: application/target/application-0.0.1-SNAPSHOT.jar
 ```
+
+`mvn test` needs Docker because the application tests start a throwaway PostGIS container with Testcontainers. Starting the backend needs a PostGIS database; see [Records](#records-postgresql--postgis).
 
 ### Environment variables
 
@@ -40,8 +43,9 @@ mvn package                               # runnable jar: application/target/app
 | `FIREBASE_PROJECT_ID` | To run the app (the tests set their own) | The Firebase project that issues the ID tokens. The backend accepts only tokens whose issuer is `https://securetoken.google.com/<id>` and whose audience is `<id>` |
 | `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins allowed to call `/api`. Defaults to `http://localhost:5173`. Not needed when the UI and the API share one origin (Vite proxy, Firebase Hosting) |
 | `ENGINE_BASE_URL` | No | Where the Python Simulation Engine listens. Defaults to `http://localhost:8000` |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | To run the app | The PostGIS database user and password (see [Records](#records-postgresql--postgis)). The app does not start without them or without a running database |
 
-For example, in PowerShell: `$env:FIREBASE_PROJECT_ID = "resilient-city-planning"`, then `java -jar application/target/application-0.0.1-SNAPSHOT.jar`.
+For example, in PowerShell, with PostGIS running as described under [Records](#records-postgresql--postgis): `$env:FIREBASE_PROJECT_ID = "resilient-city-planning"`, then `java -jar application/target/application-0.0.1-SNAPSHOT.jar`.
 
 ### Authentication
 
@@ -71,6 +75,92 @@ React UI --POST /api/simulations--> backend --POST /simulate--> Simulation Engin
 `GET /api/road-network` returns the roads of the city as lines (`{"roads":[{"positions":[{"latitude":..,"longitude":..}, ...]}, ...]}`), so that the UI can draw the map. Any signed-in user with a role may call it.
 
 `POST /api/simulations` takes `{"seed": 15, "steps": 20, "vehicleCount": 10}` and returns the engine's tracks. Only a **PLANNER** may call it (`403` otherwise). A value out of range is `400`, and an engine that cannot be reached or answers badly is `502`, both as Problem Details. The call waits for the result, which suits this small simulation; the asynchronous run API (`202` with a run ID, then polling) replaces it.
+
+## Records (PostgreSQL + PostGIS)
+
+Records are stored in PostgreSQL with the PostGIS extension, which adds map types such as points and polygons. For now there is only a basic setup that proves the technology works with our modules. No use case uses it yet.
+
+### What it does
+
+1. **On startup, Spring creates the tables and loads the starting data.** It runs `schema.sql` (enables PostGIS and creates the `district` table, whose `centre` column is a PostGIS point) and then `data.sql` (three Dublin districts, `D01` to `D03`). Both scripts are safe to run on every start: they use `IF NOT EXISTS` and `ON CONFLICT DO NOTHING`.
+2. **Hibernate checks the tables match the entities** (`spring.jpa.hibernate.ddl-auto=validate`). It never creates or changes tables itself; the SQL scripts own the schema.
+
+Nothing in the running backend saves or loads districts yet. The application tests (`ResilientCityPlanningSimulatorApplicationTests`) prove the save and load path against a real PostGIS database.
+
+Where the code lives:
+
+| Part | Where |
+|---|---|
+| The district (ID, name, centre point) | `domain`: `District`, `DistrictId`, `Coordinates` |
+| "Save and load districts" | `port.out`: `DistrictRecordsPort`, implemented by `adapter.outbound.persistence.DistrictPersistenceAdapter` |
+| The `district` table | `adapter.outbound.persistence`: `DistrictEntity`, `DistrictJpaRepository` |
+| Table definitions and starting data | `adapter/src/main/resources/ie/tcd/resilientcity/adapter/outbound/persistence/` (`schema.sql`, `data.sql`) |
+| Database address and SQL script locations | `application.properties` (`spring.datasource.*`, `spring.sql.init.*`) |
+| Database failures | Rethrown as `domain.exception.RecordsAccessException` |
+
+The SQL scripts live in the persistence package, not in `application`, so that SQL doesn't leave `adapter.outbound.persistence`.
+
+### Check it on your computer
+
+You need JDK 25, Maven and Docker Desktop (running).
+
+1. **Run the tests.** Testcontainers starts and removes its own PostGIS container.
+   ```bash
+   mvn test
+   ```
+2. **Set the database user and password.** `application.properties` reads them from the `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` environment variables, so no credentials are committed. Copy `.env.example` to `.env`, choose a password, and load it into your terminal. Do this in every new terminal you use for the steps below.
+   ```bash
+   # macOS / Linux (bash or zsh)
+   cp .env.example .env
+   set -a; source .env; set +a
+   ```
+   ```powershell
+   # Windows (PowerShell)
+   Copy-Item .env.example .env
+   Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
+   ```
+   If you run the backend from your IDE instead, set the same two variables in its run configuration.
+3. **Start PostGIS** in Docker, using the user and password you just loaded. If the name is already in use, run `docker start postgis-demo` instead.
+   ```bash
+   # macOS / Linux (bash or zsh)
+   docker run -d --name postgis-demo -e POSTGRES_DB=resilientcity -e POSTGRES_USER="$SPRING_DATASOURCE_USERNAME" -e POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" -p 5432:5432 postgis/postgis:17-3.5
+   ```
+   ```powershell
+   # Windows (PowerShell)
+   docker run -d --name postgis-demo -e POSTGRES_DB=resilientcity -e POSTGRES_USER=$env:SPRING_DATASOURCE_USERNAME -e POSTGRES_PASSWORD=$env:SPRING_DATASOURCE_PASSWORD -p 5432:5432 postgis/postgis:17-3.5
+   ```
+4. **Build the modules, then start the backend** in the same terminal. RabbitMQ is optional here; without it the log shows connection errors for the run queue, but Records still works.
+   ```bash
+   mvn install -DskipTests
+   mvn spring-boot:run -pl application
+   ```
+5. **Look at the table.** You should see the three starting districts, `D01` to `D03`. The centres are stored as PostGIS points with SRID 4326 (WGS 84):
+   ```bash
+   # macOS / Linux (bash or zsh)
+   docker exec postgis-demo psql -U "$SPRING_DATASOURCE_USERNAME" -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
+   ```
+   ```powershell
+   # Windows (PowerShell)
+   docker exec postgis-demo psql -U $env:SPRING_DATASOURCE_USERNAME -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
+   ```
+6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
+   ```bash
+   docker rm -f postgis-demo
+   ```
+
+`application.properties` holds no credentials: the backend won't start unless `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD` are set. The database address defaults to the local PostGIS container; elsewhere, set `SPRING_DATASOURCE_URL` to override it. Only `.env.example` is committed; never commit a `.env` file.
+
+If it doesn't work:
+
+| Problem | Likely cause |
+|---|---|
+| `Could not resolve placeholder 'SPRING_DATASOURCE_PASSWORD'` (or `..._USERNAME`) | The variables aren't set in this terminal. Repeat step 2. |
+| `password authentication failed` | The container was created with a different password. Remove it (`docker rm -f postgis-demo`) and repeat step 3. |
+| `Connection to localhost:5432 refused` | PostGIS isn't running yet, or is still starting. Wait a few seconds. |
+| `Port is already allocated` | Another database is using port 5432. Stop it, or map PostGIS to another port (`-p 5433:5432`) and set `SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5433/resilientcity`. |
+| `Schema validation: missing table [district]` | The SQL scripts didn't run. Check `spring.sql.init.mode=always` is set. |
+| `type "geometry" does not exist` | The database is plain PostgreSQL without PostGIS. Use the `postgis/postgis` image. |
+| Tests fail with `Could not find a valid Docker environment` | Docker Desktop isn't running. |
 
 ## Run queue (RabbitMQ)
 
@@ -205,9 +295,9 @@ Each layer is a separate Maven module, so a dependency that breaks the rule fail
 | `domain` | none | No | Import Spring, ports, adapters or anything else in the project |
 | `port` | `domain` | No | Import Spring, services or adapters |
 | `service` | `domain`, `port` | No | Import Spring or adapter classes |
-| `adapter` | `domain`, `port` | Spring Framework only (`spring-webmvc`) | Import services; it goes through ports instead |
+| `adapter` | `domain`, `port` | Spring Framework only (`spring-webmvc`, `spring-rabbit`, `spring-data-jpa`) | Import services; it goes through ports instead |
 | `config` | `domain`, `port`, `service` (plus `adapter` at **runtime** only) | Spring Framework only (`spring-context`) | Reference adapter classes; beans are wired against port interfaces |
-| `application` | `config` (plus `adapter` at **runtime** only) | Spring Boot (`spring-boot-starter-web`) | Not applicable; it only starts the app |
+| `application` | `config` (plus `adapter` at **runtime** only) | Spring Boot (`spring-boot-starter-web`, `-amqp`, `-data-jpa`) | Not applicable; it only starts the app |
 
 **Runtime scope:** `config` and `application` depend on `adapter` with `<scope>runtime</scope>`. The adapters are on the classpath when the app runs, so Spring finds and wires them, but they're absent at compile time, so no code there can import an adapter class.
 
@@ -280,7 +370,7 @@ Package: `ie.tcd.resilientcity.adapter`
 |---|---|
 | `adapter.inbound.web` | The REST/JSON API that the React UI calls through Firebase Hosting. It exposes the UI's requests (`submitGrowthRequest`, `submitScoringRequest`, `revisePlan`, `finalisePlan`, `submitReview`, …) and the run-status endpoint the UI polls. It also holds the backend part of the **Authenticator**, which checks the Firebase token and the user's role on every request. Controllers call input ports only, never outbound adapters directly |
 | `adapter.inbound.worker` | The run worker. It listens to the RabbitMQ `runs` queue, one job at a time (`prefetch=1`), turns each message into a `QueuedRun` and hands it to the `ExecuteRunUseCase` input port |
-| `adapter.outbound.persistence` | The **Records** component on PostgreSQL + PostGIS. It stores plans and plan versions, scenario inputs, runs with their inputs, seeds and results, map data saved by the UI, reviews, and the audit log. It converts between domain objects and storage models, and storage-specific types such as JPA entities must not leak outside this package |
+| `adapter.outbound.persistence` | The **Records** component on PostgreSQL + PostGIS. It stores plans and plan versions, scenario inputs, runs with their inputs, seeds and results, map data saved by the UI, reviews, and the audit log. It converts between domain objects and storage models, and storage-specific types such as JPA entities must not leak outside this package. So far it holds only districts (`DistrictPersistenceAdapter`), and its table scripts are in the matching resources folder |
 | `adapter.outbound.messaging` | Puts runs on the RabbitMQ `runs` queue. `RabbitRunQueueAdapter` implements `RunQueuePort` and sends a JSON `RunMessage` (run ID, scenario ID, seed) |
 | `adapter.outbound.simulation` *(planned)* | The HTTP/JSON client for the Python Simulation Engine |
 
