@@ -34,6 +34,18 @@ Under `src/`:
 
 Tests sit next to the code they test. They mock `fetch` or the `api/` and `auth/` modules, never the real network.
 
+## Running a simulation
+
+After signing in, the page has a "Run a simulation" panel (`features/simulation/`):
+
+1. **The map.** The page draws the roads of the city straight away (`GET /api/road-network`). Every signed-in user with a role can see it.
+2. **Running.** A planner enters a seed, a number of steps and a number of vehicles and presses "Run simulation". For other roles the button is disabled (the backend enforces this too).
+3. **Watching.** The result is played on the map: each vehicle is a coloured dot that drives around the roads, with a short trail behind it, and it glides between steps. It starts playing at once. Play/Pause, Restart, a slider to jump to any step, and a speed choice (1 to 8 steps per second) let the user control it.
+
+How it is built: `SimulationCanvas` draws the roads once into a hidden canvas and then, for each frame, copies them and draws the vehicles at the current moment. `useAnimation` is the clock that moves from step 0 to the last step, and `animation.ts` holds the maths (position between two steps, and turning latitude and longitude into pixels with north up and the true shape of the roads). `PlaybackControls` has the buttons and `SimulationPlayer` joins them together.
+
+The map and the result come from the Simulation Engine, but the UI only talks to the backend: `api/simulation.ts` calls it through `api()`, so every call sends the sign-in token. To try it, start the engine, the backend and then `npm run dev` (see [simulationEngine/README.md](../simulationEngine/README.md) and [backend/README.md](../backend/README.md)).
+
 ## Signing in
 
 The UI signs users in with Firebase Authentication (email and password). There is no sign-up screen: an administrator creates the accounts. The app shows the login form until someone is signed in.

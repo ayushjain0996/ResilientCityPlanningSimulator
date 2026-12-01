@@ -1,5 +1,15 @@
 import { getIdToken } from '../auth/auth'
 
+// A call to the backend that came back with an error status.
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`Request failed with status ${status}`)
+    this.status = status
+  }
+}
+
 // Empty by default, so calls stay on the same origin (/api, proxied by Vite in development).
 function apiUrl(): string {
   return import.meta.env.VITE_API_URL ?? ''

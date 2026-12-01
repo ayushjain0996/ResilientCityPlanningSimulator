@@ -1,18 +1,11 @@
-import { api } from './client'
+import { api, ApiError } from './client'
+
+export { ApiError }
 
 export type MeResponse = {
   uid: string
   email: string | null
   role: string | null
-}
-
-export class ApiError extends Error {
-  readonly status: number
-
-  constructor(status: number) {
-    super(`Request failed with status ${status}`)
-    this.status = status
-  }
 }
 
 // What the backend itself has verified about the caller, as opposed to what the browser's token says.
