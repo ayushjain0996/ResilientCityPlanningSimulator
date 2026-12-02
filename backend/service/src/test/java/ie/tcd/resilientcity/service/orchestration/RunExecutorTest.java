@@ -11,6 +11,7 @@ import ie.tcd.resilientcity.domain.QueuedRun;
 import ie.tcd.resilientcity.domain.RunId;
 import ie.tcd.resilientcity.domain.ScenarioId;
 import ie.tcd.resilientcity.domain.Seed;
+import ie.tcd.resilientcity.domain.exception.RecordsAccessException;
 import ie.tcd.resilientcity.domain.exception.SimulationEngineUnavailableException;
 import ie.tcd.resilientcity.domain.simulation.SimulationInput;
 import ie.tcd.resilientcity.domain.simulation.SimulationResult;
@@ -47,6 +48,15 @@ class RunExecutorTest {
     void finishesTheJobWhenTheEngineIsUnavailableSoTheQueueDoesNotRedeliverItForEver() {
         RunSimulationUseCase failingOrchestrator = input -> {
             throw new SimulationEngineUnavailableException("down", null);
+        };
+
+        assertThatCode(() -> new RunExecutor(failingOrchestrator).executeRun(RUN)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void finishesTheJobWhenTheRunCannotBeSavedSoTheQueueDoesNotRedeliverItForEver() {
+        RunSimulationUseCase failingOrchestrator = input -> {
+            throw new RecordsAccessException("database is down", null);
         };
 
         assertThatCode(() -> new RunExecutor(failingOrchestrator).executeRun(RUN)).doesNotThrowAnyException();

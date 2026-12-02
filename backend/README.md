@@ -61,31 +61,36 @@ The backend is the only caller of the Python Simulation Engine (see [simulationE
 
 ```
 React UI --POST /api/simulations--> backend --POST /simulate--> Simulation Engine
-         <------- JSON result ------         <---- JSON result ---
+         <------- JSON result ------    |     <---- JSON result ---
+                                        +--INSERT--> simulation_run (Records)
 ```
+
+After the engine answers, `SimulationOrchestrator` saves the run in Records (see [Records](#records-postgresql--postgis)) and then returns the result.
 
 | Part | Where |
 |---|---|
-| Input, result and map records (`SimulationInput`, `SimulationResult`, `VehicleTrack`, `Position`, `RoadNetwork`, `Road`) | `domain.simulation` |
-| `RunSimulationUseCase`, `GetRoadNetworkUseCase` (what the backend offers) and `RunSimulationPort`, `LoadRoadNetworkPort` (what it needs from the engine) | `port.in`, `port.out` |
+| Input, result, saved-run and map records (`SimulationInput`, `SimulationResult`, `SimulationRun`, `VehicleTrack`, `Position`, `RoadNetwork`, `Road`) | `domain.simulation` |
+| `RunSimulationUseCase`, `GetRoadNetworkUseCase` (what the backend offers), `RunSimulationPort`, `LoadRoadNetworkPort` (what it needs from the engine) and `SaveRunRecordsPort` (what it needs from Records) | `port.in`, `port.out` |
 | `SimulationOrchestrator`, the smallest version of the Simulation Orchestrator, and `RoadNetworkProvider` | `service.orchestration` |
 | `SimulationEngineClient` (HTTP client, 5 s connect and 120 s read timeout) | `adapter.outbound.simulation` |
 | `SimulationController` (`POST /api/simulations`), `RoadNetworkController` (`GET /api/road-network`) and `SimulationExceptionHandler` | `adapter.inbound.web` |
 
 `GET /api/road-network` returns the roads of the city as lines (`{"roads":[{"positions":[{"latitude":..,"longitude":..}, ...]}, ...]}`), so that the UI can draw the map. Any signed-in user with a role may call it.
 
-`POST /api/simulations` takes `{"seed": 15, "steps": 20, "vehicleCount": 10}` and returns the engine's tracks. Only a **PLANNER** may call it (`403` otherwise). A value out of range is `400`, and an engine that cannot be reached or answers badly is `502`, both as Problem Details. The call waits for the result, which suits this small simulation; the asynchronous run API (`202` with a run ID, then polling) replaces it.
+`POST /api/simulations` takes `{"seed": 15, "steps": 20, "vehicleCount": 10}` and returns the engine's tracks. Only a **PLANNER** may call it (`403` otherwise). A value out of range is `400`, an engine that cannot be reached or answers badly is `502`, and a run that cannot be saved in Records is `503`, all as Problem Details. The call waits for the result, which suits this small simulation; the asynchronous run API (`202` with a run ID, then polling) replaces it.
 
 ## Records (PostgreSQL + PostGIS)
 
-Records are stored in PostgreSQL with the PostGIS extension, which adds map types such as points and polygons. For now there is only a basic setup that proves the technology works with our modules. No use case uses it yet.
+Records are stored in PostgreSQL with the PostGIS extension, which adds map types such as points and polygons. For now it holds the starting districts and every finished simulation run.
 
 ### What it does
 
-1. **On startup, Spring creates the tables and loads the starting data.** It runs `schema.sql` (enables PostGIS and creates the `district` table, whose `centre` column is a PostGIS point) and then `data.sql` (three Dublin districts, `D01` to `D03`). Both scripts are safe to run on every start: they use `IF NOT EXISTS` and `ON CONFLICT DO NOTHING`.
+1. **On startup, Spring creates the tables and loads the starting data.** It runs `schema.sql` (enables PostGIS, creates the `district` table, whose `centre` column is a PostGIS point, and creates the `simulation_run` table) and then `data.sql` (three Dublin districts, `D01` to `D03`). Both scripts are safe to run on every start: they use `IF NOT EXISTS` and `ON CONFLICT DO NOTHING`.
 2. **Hibernate checks the tables match the entities** (`spring.jpa.hibernate.ddl-auto=validate`). It never creates or changes tables itself; the SQL scripts own the schema.
 
-Nothing in the running backend saves or loads districts yet. The application tests (`ResilientCityPlanningSimulatorApplicationTests`) prove the save and load path against a real PostGIS database.
+3. **Every finished simulation is saved.** After the Simulation Engine answers, `SimulationOrchestrator` saves a row in `simulation_run`: the seed, the steps and vehicle count asked for, how many vehicle tracks came back, and the completion time from the injected `Clock`. The database gives each row its ID. This happens for `POST /api/simulations` (the UI's "Run simulation" button) and for runs taken off the run queue. If the engine fails, nothing is saved.
+
+Nothing in the running backend saves or loads districts yet. The application tests (`ResilientCityPlanningSimulatorApplicationTests`) prove the district and run save paths against a real PostGIS database.
 
 Where the code lives:
 
@@ -94,6 +99,9 @@ Where the code lives:
 | The district (ID, name, centre point) | `domain`: `District`, `DistrictId`, `Coordinates` |
 | "Save and load districts" | `port.out`: `DistrictRecordsPort`, implemented by `adapter.outbound.persistence.DistrictPersistenceAdapter` |
 | The `district` table | `adapter.outbound.persistence`: `DistrictEntity`, `DistrictJpaRepository` |
+| A finished run (inputs with seed, vehicles simulated, completion time) | `domain.simulation`: `SimulationRun` |
+| "Save a run" | `port.out`: `SaveRunRecordsPort`, implemented by `adapter.outbound.persistence.RunPersistenceAdapter` |
+| The `simulation_run` table | `adapter.outbound.persistence`: `RunEntity`, `RunJpaRepository` |
 | Table definitions and starting data | `adapter/src/main/resources/ie/tcd/resilientcity/adapter/outbound/persistence/` (`schema.sql`, `data.sql`) |
 | Database address and SQL script locations | `application.properties` (`spring.datasource.*`, `spring.sql.init.*`) |
 | Database failures | Rethrown as `domain.exception.RecordsAccessException` |
@@ -143,6 +151,10 @@ You need JDK 25, Maven and Docker Desktop (running).
    # Windows (PowerShell)
    docker exec postgis-demo psql -U $env:SPRING_DATASOURCE_USERNAME -d resilientcity -c "SELECT id, name, ST_AsText(centre) FROM district ORDER BY id;"
    ```
+   After you run a simulation (needs the Simulation Engine as well), each run appears in `simulation_run`:
+   ```bash
+   docker exec postgis-demo psql -U "$SPRING_DATASOURCE_USERNAME" -d resilientcity -c "SELECT * FROM simulation_run ORDER BY id;"
+   ```
 6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
    ```bash
    docker rm -f postgis-demo
@@ -180,7 +192,7 @@ Where the code lives:
 |---|---|
 | The run (run ID, scenario ID, seed) | `domain`: `QueuedRun`, `RunId`, `ScenarioId`, `Seed` |
 | "Put a run on the queue" | `port.out`: `RunQueuePort`, implemented by `adapter.outbound.messaging.RabbitRunQueueAdapter` |
-| "Execute this run" | `port.in`: `ExecuteRunUseCase`, implemented by `service.orchestration.RunExecutor`. It runs the queued run's seed in the Simulation Engine through the same `SimulationOrchestrator` as `POST /api/simulations` (60 steps and 30 vehicles for now, because a queued run carries only its seed) and logs the outcome. Saving the result in Records comes later |
+| "Execute this run" | `port.in`: `ExecuteRunUseCase`, implemented by `service.orchestration.RunExecutor`. It runs the queued run's seed in the Simulation Engine through the same `SimulationOrchestrator` as `POST /api/simulations` (60 steps and 30 vehicles for now, because a queued run carries only its seed) and logs the outcome. The orchestrator saves the run in the `simulation_run` table |
 | Taking jobs off the queue | `adapter.inbound.worker.RunWorker` |
 | The `runs` queue and the JSON translator | `config.RabbitConfig` |
 | Queue name and RabbitMQ address | `application.properties` (`resilientcity.queue.runs`, `spring.rabbitmq.*`) |
@@ -375,7 +387,7 @@ Package: `ie.tcd.resilientcity.adapter`
 |---|---|
 | `adapter.inbound.web` | The REST/JSON API that the React UI calls through Firebase Hosting. It exposes the UI's requests (`submitGrowthRequest`, `submitScoringRequest`, `revisePlan`, `finalisePlan`, `submitReview`, …) and the run-status endpoint the UI polls. It also holds the backend part of the **Authenticator**, which checks the Firebase token and the user's role on every request. Controllers call input ports only, never outbound adapters directly |
 | `adapter.inbound.worker` | The run worker. It listens to the RabbitMQ `runs` queue, one job at a time (`prefetch=1`), turns each message into a `QueuedRun` and hands it to the `ExecuteRunUseCase` input port |
-| `adapter.outbound.persistence` | The **Records** component on PostgreSQL + PostGIS. It stores plans and plan versions, scenario inputs, runs with their inputs, seeds and results, map data saved by the UI, reviews, and the audit log. It converts between domain objects and storage models, and storage-specific types such as JPA entities must not leak outside this package. So far it holds only districts (`DistrictPersistenceAdapter`), and its table scripts are in the matching resources folder |
+| `adapter.outbound.persistence` | The **Records** component on PostgreSQL + PostGIS. It stores plans and plan versions, scenario inputs, runs with their inputs, seeds and results, map data saved by the UI, reviews, and the audit log. It converts between domain objects and storage models, and storage-specific types such as JPA entities must not leak outside this package. So far it holds districts (`DistrictPersistenceAdapter`) and finished simulation runs (`RunPersistenceAdapter`), and its table scripts are in the matching resources folder |
 | `adapter.outbound.messaging` | Puts runs on the RabbitMQ `runs` queue. `RabbitRunQueueAdapter` implements `RunQueuePort` and sends a JSON `RunMessage` (run ID, scenario ID, seed) |
 | `adapter.outbound.simulation` *(planned)* | The HTTP/JSON client for the Python Simulation Engine |
 

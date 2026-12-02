@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.List;
 
 import ie.tcd.resilientcity.domain.Seed;
+import ie.tcd.resilientcity.domain.exception.RecordsAccessException;
 import ie.tcd.resilientcity.domain.exception.SimulationEngineUnavailableException;
 import ie.tcd.resilientcity.domain.simulation.Position;
 import ie.tcd.resilientcity.domain.simulation.SimulationInput;
@@ -90,5 +91,16 @@ class SimulationControllerTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("Connection refused"))));
+    }
+
+    @Test
+    void returns503ProblemDetailsWhenTheRunCannotBeSaved() throws Exception {
+        when(runSimulationUseCase.runSimulation(any()))
+                .thenThrow(new RecordsAccessException("Could not save the run with seed 15", null));
+
+        mockMvc.perform(post("/api/simulations").contentType(MediaType.APPLICATION_JSON).content(body(15, 5, 1)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("could not be saved")));
     }
 }

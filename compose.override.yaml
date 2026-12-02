@@ -1,0 +1,8 @@
+# Local only: lets a database client on this computer (for example the VS Code PostgreSQL extension) connect to
+# Records. Docker Compose reads this file automatically next to compose.yaml. The port is bound to 127.0.0.1, so
+# other machines on the network still cannot reach the database.
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"

@@ -1,6 +1,7 @@
 package ie.tcd.resilientcity;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,10 +18,12 @@ import ie.tcd.resilientcity.domain.Seed;
 import ie.tcd.resilientcity.domain.simulation.Position;
 import ie.tcd.resilientcity.domain.simulation.Road;
 import ie.tcd.resilientcity.domain.simulation.RoadNetwork;
+import ie.tcd.resilientcity.domain.simulation.SimulationInput;
 import ie.tcd.resilientcity.domain.simulation.SimulationResult;
 import ie.tcd.resilientcity.domain.simulation.VehicleTrack;
 import ie.tcd.resilientcity.port.out.LoadRoadNetworkPort;
 import ie.tcd.resilientcity.port.out.RunSimulationPort;
+import ie.tcd.resilientcity.port.out.SaveRunRecordsPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +36,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -55,6 +59,9 @@ class SimulationApiIntegrationTest {
 
     @MockitoBean
     private LoadRoadNetworkPort loadRoadNetworkPort;
+
+    @MockitoSpyBean
+    private SaveRunRecordsPort saveRunRecordsPort;
 
     private MockMvc mockMvc;
 
@@ -111,6 +118,7 @@ class SimulationApiIntegrationTest {
                 .andExpect(status().isForbidden());
 
         verify(runSimulationPort, never()).runSimulation(any());
+        verify(saveRunRecordsPort, never()).saveRunRecords(any());
     }
 
     @Test
@@ -133,5 +141,7 @@ class SimulationApiIntegrationTest {
                 .andExpect(jsonPath("$.seed").value(15))
                 .andExpect(jsonPath("$.vehicleCount").value(1))
                 .andExpect(jsonPath("$.vehicles[0].positions.length()").value(2));
+        verify(saveRunRecordsPort).saveRunRecords(argThat(run ->
+                run.input().equals(new SimulationInput(new Seed(15), 1, 1)) && run.vehiclesSimulated() == 1));
     }
 }

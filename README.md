@@ -102,6 +102,7 @@ The containers find each other by name on a private Compose network (for example
 | UI → backend | `curl http://localhost:8080/api/health` | `{"status":"UP"}` |
 | Backend → PostGIS | `docker compose exec postgres psql -U resilientcity -d resilientcity -c "SELECT id, name FROM district;"` | The three starting districts, `D01` to `D03` |
 | UI → backend → engine | Sign in as a planner and press "Run simulation" | Vehicles drive around the map |
+| UI → backend → PostGIS | After pressing "Run simulation", run `docker compose exec postgres psql -U resilientcity -d resilientcity -c "SELECT * FROM simulation_run ORDER BY id;"` | One row per run, with the seed, steps and vehicle count you chose, the vehicles simulated and the completion time (UTC) |
 | RabbitMQ → backend → engine | Publish `{"runId":"77","scenarioId":"5","seed":99}` to the `runs` queue in the RabbitMQ console (see [backend/README.md](backend/README.md#check-it-on-your-computer-1), step 4), then `docker compose logs backend` | `Run 77 finished: 30 vehicles over 60 steps` |
 
 ### Everyday commands

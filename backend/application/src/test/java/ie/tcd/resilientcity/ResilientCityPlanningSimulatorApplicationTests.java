@@ -5,7 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ie.tcd.resilientcity.domain.Coordinates;
 import ie.tcd.resilientcity.domain.District;
 import ie.tcd.resilientcity.domain.DistrictId;
+import ie.tcd.resilientcity.domain.RunId;
+import ie.tcd.resilientcity.domain.Seed;
+import ie.tcd.resilientcity.domain.simulation.SimulationInput;
+import ie.tcd.resilientcity.domain.simulation.SimulationRun;
 import ie.tcd.resilientcity.port.out.DistrictRecordsPort;
+import ie.tcd.resilientcity.port.out.SaveRunRecordsPort;
+
+import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,10 +24,14 @@ import org.springframework.context.annotation.Import;
 class ResilientCityPlanningSimulatorApplicationTests {
 
     private final DistrictRecordsPort districtRecordsPort;
+    private final SaveRunRecordsPort saveRunRecordsPort;
 
     @Autowired
-    ResilientCityPlanningSimulatorApplicationTests(DistrictRecordsPort districtRecordsPort) {
+    ResilientCityPlanningSimulatorApplicationTests(
+            DistrictRecordsPort districtRecordsPort,
+            SaveRunRecordsPort saveRunRecordsPort) {
         this.districtRecordsPort = districtRecordsPort;
+        this.saveRunRecordsPort = saveRunRecordsPort;
     }
 
     @Test
@@ -53,5 +64,17 @@ class ResilientCityPlanningSimulatorApplicationTests {
         districtRecordsPort.saveDistrict(renamed);
 
         assertThat(districtRecordsPort.loadDistrict(new DistrictId("T02"))).contains(renamed);
+    }
+
+    @Test
+    void savesEachRunToPostgisAsANewRecordWithItsOwnId() {
+        SimulationRun run = new SimulationRun(
+                new SimulationInput(new Seed(15), 20, 10), 10, Instant.parse("2026-12-02T10:15:30Z"));
+
+        RunId first = saveRunRecordsPort.saveRunRecords(run);
+        RunId second = saveRunRecordsPort.saveRunRecords(run);
+
+        assertThat(first.value()).isNotBlank();
+        assertThat(second).isNotEqualTo(first);
     }
 }
