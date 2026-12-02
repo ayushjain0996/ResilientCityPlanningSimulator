@@ -1,0 +1,93 @@
+# Runs the whole system locally in Docker: UI, backend, Simulation Engine, PostGIS and RabbitMQ.
+# Values come from .env next to this file (copy .env.example). See "Run everything in Docker" in README.md.
+#
+# Only the UI (and the RabbitMQ console, for the run-queue demo) can be reached from the host. The backend,
+# the engine and the database stay on the private Compose network, as in the deployed architecture.
+
+name: resilientcity
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+    image: resilientcity/frontend:local
+    ports:
+      - "${UI_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_started
+
+  backend:
+    build:
+      context: ./backend
+    image: resilientcity/backend:local
+    environment:
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID in .env}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-resilientcity}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-resilientcity}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      ENGINE_BASE_URL: http://engine:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      engine:
+        condition: service_healthy
+
+  engine:
+    build:
+      context: ./simulationEngine
+    image: resilientcity/engine:local
+    environment:
+      ENGINE_MAP_FILE: ${ENGINE_MAP_FILE:-new_delhi_drive.graphml}
+    volumes:
+      - ./simulationEngine/maps:/app/maps:ro
+
+  # One-off job, not started by "docker compose up": downloads the road network into simulationEngine/maps.
+  # Run it with: docker compose run --rm map-download
+  map-download:
+    image: resilientcity/engine:local
+    build:
+      context: ./simulationEngine
+    profiles: ["tools"]
+    user: root
+    working_dir: /app
+    command: ["python", "tools/download_map_osm_api.py"]
+    volumes:
+      - ./simulationEngine/maps:/app/maps
+
+  postgres:
+    image: postgis/postgis:17-3.5
+    # The official PostGIS image is published for amd64 only; this lets it start on any host.
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-resilientcity}
+      POSTGRES_USER: ${POSTGRES_USER:-resilientcity}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    ports:
+      - "${RABBITMQ_CONSOLE_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:
