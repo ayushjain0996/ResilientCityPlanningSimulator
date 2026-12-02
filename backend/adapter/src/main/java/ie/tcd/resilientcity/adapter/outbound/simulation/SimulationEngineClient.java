@@ -49,34 +49,47 @@ public class SimulationEngineClient implements RunSimulationPort, LoadRoadNetwor
     public SimulationResult runSimulation(SimulationInput input) {
         EngineSimulationRequest request = new EngineSimulationRequest(
                 input.seed().value(), input.steps(), input.vehicleCount());
+        EngineSimulationResponse response;
         try {
-            EngineSimulationResponse response = restClient.post()
+            response = restClient.post()
                     .uri("/simulate")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
                     .retrieve()
                     .body(EngineSimulationResponse.class);
-            if (response == null) {
-                throw new SimulationEngineUnavailableException("The Simulation Engine returned no result", null);
-            }
-            return response.toDomain();
         } catch (RestClientException exception) {
             throw new SimulationEngineUnavailableException(
                     "The Simulation Engine could not run the simulation: " + exception.getMessage(), exception);
+        }
+        if (response == null) {
+            throw new SimulationEngineUnavailableException("The Simulation Engine returned no result", null);
+        }
+        try {
+            return response.toDomain();
+        } catch (RuntimeException exception) {
+            // Missing fields or values the domain rejects: the engine answered badly, the caller did nothing wrong.
+            throw new SimulationEngineUnavailableException(
+                    "The Simulation Engine returned an unusable result: " + exception.getMessage(), exception);
         }
     }
 
     @Override
     public RoadNetwork loadRoadNetwork() {
+        EngineMapResponse response;
         try {
-            EngineMapResponse response = restClient.get().uri("/map").retrieve().body(EngineMapResponse.class);
-            if (response == null) {
-                throw new SimulationEngineUnavailableException("The Simulation Engine returned no map", null);
-            }
-            return response.toDomain();
+            response = restClient.get().uri("/map").retrieve().body(EngineMapResponse.class);
         } catch (RestClientException exception) {
             throw new SimulationEngineUnavailableException(
                     "The Simulation Engine could not give its map: " + exception.getMessage(), exception);
+        }
+        if (response == null) {
+            throw new SimulationEngineUnavailableException("The Simulation Engine returned no map", null);
+        }
+        try {
+            return response.toDomain();
+        } catch (RuntimeException exception) {
+            throw new SimulationEngineUnavailableException(
+                    "The Simulation Engine returned an unusable map: " + exception.getMessage(), exception);
         }
     }
 }

@@ -91,6 +91,33 @@ class SimulationEngineClientTest {
                 .isInstanceOf(SimulationEngineUnavailableException.class);
     }
 
+    @Test
+    void reportsAnAnswerWithoutVehiclesAsUnavailable() {
+        engine.expect(requestTo("http://engine.test/simulate")).andRespond(
+                withSuccess("{\"seed\":15,\"steps\":2,\"vehicleCount\":1}", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.runSimulation(INPUT))
+                .isInstanceOf(SimulationEngineUnavailableException.class);
+    }
+
+    @Test
+    void reportsAnAnswerWithANegativeSeedAsUnavailable() {
+        engine.expect(requestTo("http://engine.test/simulate")).andRespond(
+                withSuccess(ENGINE_ANSWER.replace("\"seed\":15", "\"seed\":-1"), MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.runSimulation(INPUT))
+                .isInstanceOf(SimulationEngineUnavailableException.class);
+    }
+
+    @Test
+    void reportsAMapWithoutRoadsAsUnavailable() {
+        engine.expect(requestTo("http://engine.test/map"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> client.loadRoadNetwork())
+                .isInstanceOf(SimulationEngineUnavailableException.class);
+    }
+
     private static final String MAP_ANSWER = """
             {"roads":[
             {"positions":[{"latitude":28.6,"longitude":77.2},{"latitude":28.6003,"longitude":77.2005},
