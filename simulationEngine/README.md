@@ -209,6 +209,7 @@ uvicorn api.server:app --port 8000
 - **Errors** are Problem Details (RFC 9457): `422` for a value out of range, `503` if the map file has not been generated.
 - **Which map.** The API loads `maps/new_delhi_drive.graphml`. Set the environment variable `ENGINE_MAP_FILE` to use another file (a name under `maps/`, or a full path). The map is read once and kept in memory.
 - **Tests:** `pip install -r requirements-dev.txt`, then `pytest`. They use a tiny generated road grid, so they need no download.
+- **In Docker:** `Dockerfile` builds an image that runs this API on port 8000, with `maps/` mounted from outside. To run it together with the backend and the UI, see "Run everything in Docker" in the [root README](../README.md#run-everything-in-docker).
 
 ## Code Organisation
 
