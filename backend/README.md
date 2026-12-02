@@ -36,6 +36,46 @@ mvn package                               # runnable jar: application/target/app
 
 `mvn test` needs Docker because the application tests start a throwaway PostGIS container with Testcontainers. Starting the backend needs a PostGIS database; see [Records](#records-postgresql--postgis).
 
+### Environment variables
+
+| Variable | Needed | Meaning |
+|---|---|---|
+| `FIREBASE_PROJECT_ID` | To run the app (the tests set their own) | The Firebase project that issues the ID tokens. The backend accepts only tokens whose issuer is `https://securetoken.google.com/<id>` and whose audience is `<id>` |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated browser origins allowed to call `/api`. Defaults to `http://localhost:5173`. Not needed when the UI and the API share one origin (Vite proxy, Firebase Hosting) |
+| `ENGINE_BASE_URL` | No | Where the Python Simulation Engine listens. Defaults to `http://localhost:8000` |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | To run the app | The PostGIS database user and password (see [Records](#records-postgresql--postgis)). The app does not start without them or without a running database |
+
+For example, in PowerShell, with PostGIS running as described under [Records](#records-postgresql--postgis): `$env:FIREBASE_PROJECT_ID = "resilient-city-planning"`, then `java -jar application/target/application-0.0.1-SNAPSHOT.jar`.
+
+### Authentication
+
+Every request must carry `Authorization: Bearer <Firebase ID token>`, except `GET /api/health`, which is public on purpose. Spring Security's OAuth2 resource server verifies the token itself (signature, issuer, audience and expiry), using Google's public keys, which it fetches on first use, so the backend needs internet access to Google.
+
+The user's role comes from the custom claim `role` (`PLANNER`, `EMERGENCY_SERVICES_MANAGER` or `AUDITOR`), which is set only on a trusted machine with the Firebase Admin SDK. It becomes the authority `ROLE_<role>`, so a method can use `@PreAuthorize("hasRole('PLANNER')")`. `GET /api/me` returns the caller's `uid`, `email` and `role` from the token.
+
+The rules live in `SecurityConfig` (module `config`), and `MeController` is in `adapter.inbound.web`. The `uid` from the token is what later features should record as "who" for the audit log.
+
+## Simulation Engine link
+
+The backend is the only caller of the Python Simulation Engine (see [simulationEngine/README.md](../simulationEngine/README.md)). The UI asks the backend, the backend asks the engine over HTTP with JSON, and the result travels back the same way.
+
+```
+React UI --POST /api/simulations--> backend --POST /simulate--> Simulation Engine
+         <------- JSON result ------         <---- JSON result ---
+```
+
+| Part | Where |
+|---|---|
+| Input, result and map records (`SimulationInput`, `SimulationResult`, `VehicleTrack`, `Position`, `RoadNetwork`, `Road`) | `domain.simulation` |
+| `RunSimulationUseCase`, `GetRoadNetworkUseCase` (what the backend offers) and `RunSimulationPort`, `LoadRoadNetworkPort` (what it needs from the engine) | `port.in`, `port.out` |
+| `SimulationOrchestrator`, the smallest version of the Simulation Orchestrator, and `RoadNetworkProvider` | `service.orchestration` |
+| `SimulationEngineClient` (HTTP client, 5 s connect and 120 s read timeout) | `adapter.outbound.simulation` |
+| `SimulationController` (`POST /api/simulations`), `RoadNetworkController` (`GET /api/road-network`) and `SimulationExceptionHandler` | `adapter.inbound.web` |
+
+`GET /api/road-network` returns the roads of the city as lines (`{"roads":[{"positions":[{"latitude":..,"longitude":..}, ...]}, ...]}`), so that the UI can draw the map. Any signed-in user with a role may call it.
+
+`POST /api/simulations` takes `{"seed": 15, "steps": 20, "vehicleCount": 10}` and returns the engine's tracks. Only a **PLANNER** may call it (`403` otherwise). A value out of range is `400`, and an engine that cannot be reached or answers badly is `502`, both as Problem Details. The call waits for the result, which suits this small simulation; the asynchronous run API (`202` with a run ID, then polling) replaces it.
+
 ## Records (PostgreSQL + PostGIS)
 
 Records are stored in PostgreSQL with the PostGIS extension, which adds map types such as points and polygons. For now there is only a basic setup that proves the technology works with our modules. No use case uses it yet.
@@ -140,7 +180,7 @@ Where the code lives:
 |---|---|
 | The run (run ID, scenario ID, seed) | `domain`: `QueuedRun`, `RunId`, `ScenarioId`, `Seed` |
 | "Put a run on the queue" | `port.out`: `RunQueuePort`, implemented by `adapter.outbound.messaging.RabbitRunQueueAdapter` |
-| "Execute this run" | `port.in`: `ExecuteRunUseCase` (for now a temporary stand-in in `config.UseCaseConfig` that only logs) |
+| "Execute this run" | `port.in`: `ExecuteRunUseCase`, implemented by `service.orchestration.RunExecutor`. It runs the queued run's seed in the Simulation Engine through the same `SimulationOrchestrator` as `POST /api/simulations` (60 steps and 30 vehicles for now, because a queued run carries only its seed) and logs the outcome. Saving the result in Records comes later |
 | Taking jobs off the queue | `adapter.inbound.worker.RunWorker` |
 | The `runs` queue and the JSON translator | `config.RabbitConfig` |
 | Queue name and RabbitMQ address | `application.properties` (`resilientcity.queue.runs`, `spring.rabbitmq.*`) |
@@ -172,6 +212,11 @@ You need JDK 25, Maven, Git and Docker Desktop (running).
    ```
    Executing QueuedRun[runId=RunId[value=77], scenarioId=ScenarioId[value=5], seed=Seed[value=99]]
    ```
+   If the Simulation Engine is running (see [simulationEngine/README.md](../simulationEngine/README.md)), a second line follows when the simulation is done:
+   ```
+   Run 77 finished: 30 vehicles over 60 steps
+   ```
+   If the engine is not running, the log shows `Run 77 could not be simulated` with the reason, and the job is finished: it is not put back on the queue.
 6. **Clean up.** Press `Ctrl+C` in the backend window, then remove the container:
    ```bash
    docker rm -f rabbit-demo
